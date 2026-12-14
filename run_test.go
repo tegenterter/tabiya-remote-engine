@@ -12,7 +12,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-func TestRunSaysTheCoresFirst(t *testing.T) {
+func TestRunSaysTheVersionAndCoresFirst(t *testing.T) {
 	eng := engine{path: script(t, `while read line; do [ "$line" = uci ] && echo uciok; [ "$line" = quit ] && exit 0; done`)}
 	ts := httptest.NewServer(nil)
 	defer ts.Close()
@@ -30,15 +30,15 @@ func TestRunSaysTheCoresFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for len(got) < 2 {
+	for len(got) < 3 {
 		_, msg, err := c.Read(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		got = append(got, string(msg))
 	}
-	want := []string{fmt.Sprintf("info string tabiya-remote-engine cores %d", runtime.NumCPU()), "uciok"}
-	if got[0] != want[0] || got[1] != want[1] {
+	want := []string{"info string tabiya-remote-engine version " + Version, fmt.Sprintf("info string tabiya-remote-engine cores %d", runtime.NumCPU()), "uciok"}
+	if got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

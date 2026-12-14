@@ -40,10 +40,11 @@ Without a path, the helper looks in its own folder, and in the folders inside it
 | --- | --- | --- |
 | `-port` | `9472` | The port on `127.0.0.1`. Tabiya expects `9472`. |
 | `-origin` | | Another site that may connect, such as a staging site. Repeat the flag for more than one. |
+| `-version` | | Print the helper's version and exit. |
 
 ## How it works
 
-The helper listens on `127.0.0.1:9472`, so it's reachable from your computer only. Each Tabiya page that connects opens a WebSocket at `/uci`. The helper then starts the engine for that page and passes UCI lines both ways, one message per line. Its first line tells the page how many cores your computer has (`info string tabiya-remote-engine cores 10`, which a UCI front end ignores), so Tabiya can offer a thread for each, even in a browser that hides that number. When the page leaves, it tells the engine to quit, and stops it a second later if it hasn't.
+The helper listens on `127.0.0.1:9472`, so it's reachable from your computer only. Each Tabiya page that connects opens a WebSocket at `/uci`. The helper then starts the engine for that page and passes UCI lines both ways, one message per line. Its first two lines tell the page the helper's version (`info string tabiya-remote-engine version 0.1.0`), so Tabiya can suggest a newer helper, and how many cores your computer has (`info string tabiya-remote-engine cores 10`), so Tabiya can offer a thread for each, even in a browser that hides that number. A UCI front end ignores both. When the page leaves, it tells the engine to quit, and stops it a second later if it hasn't.
 
 ### Security
 
@@ -60,4 +61,4 @@ go build
 go test ./...
 ```
 
-It needs Go 1.27 or later. Its only dependency is [`github.com/coder/websocket`](https://github.com/coder/websocket).
+It needs Go 1.27 or later. Before a release, bump `Version` in `main.go` to the release's number (without the `v`), as Tabiya compares it with the version it expects. Its only dependency is [`github.com/coder/websocket`](https://github.com/coder/websocket).
