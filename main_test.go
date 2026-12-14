@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestAllowed(t *testing.T) {
 	for line, want := range map[string]bool{
@@ -52,5 +55,19 @@ func TestHostAndOrigin(t *testing.T) {
 		if got := s.allowedOrigin(origin); got != want {
 			t.Errorf("allowedOrigin(%q) = %v, want %v", origin, got, want)
 		}
+	}
+}
+
+func TestReportIsOneJSONLine(t *testing.T) {
+	var b strings.Builder
+	old := stdout
+	stdout = &b
+	defer func() { stdout = old }()
+	report(status{Ready: true, Version: "1.2.3", Engine: "Stockfish 17", Port: 9472, Cores: 8})
+	report(status{Error: "Can't listen", Code: "port_in_use"})
+	want := `{"ready":true,"version":"1.2.3","engine":"Stockfish 17","port":9472,"cores":8}` + "\n" +
+		`{"ready":false,"error":"Can't listen","code":"port_in_use"}` + "\n"
+	if b.String() != want {
+		t.Fatalf("got %q, want %q", b.String(), want)
 	}
 }

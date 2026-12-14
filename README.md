@@ -41,6 +41,7 @@ Without a path, the helper looks in its own folder, and in the folders inside it
 | `-port` | `9472` | The port on `127.0.0.1`. Tabiya expects `9472`. |
 | `-origin` | | Another site that may connect, such as a staging site. Repeat the flag for more than one. |
 | `-version` | | Print the helper's version and exit. |
+| `-json` | | For a program that runs the helper, such as the Tabiya desktop app. Prints one JSON line on stdout when ready (`{"ready":true,"version":…,"engine":…,"port":…,"cores":…}`) or on failure (`{"ready":false,"error":…,"code":…}`, where `code` is `no_engine`, `engine_failed`, `port_in_use` or `failed`), never waits for Enter, and exits when its stdin closes. An engine path is required in this mode. |
 
 ## How it works
 
