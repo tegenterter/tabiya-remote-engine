@@ -24,6 +24,12 @@ import (
 
 const Port = 9472
 
+// Version is the helper's own version, which it tells each page first (see
+// hello) and prints with -version, so Tabiya can tell an older helper and
+// suggest the new one. Bump it with each release; a release build may also
+// set it with -ldflags "-X main.Version=x.y.z".
+var Version = "0.1.0"
+
 var defaultOrigins = []string{
 	"https://tabiya.cloud",
 	"http://localhost:5173",
@@ -39,11 +45,16 @@ func main() {
 	port := flag.Int("port", Port, "the port to listen on, on 127.0.0.1; the web app expects 9472")
 	var extra origins
 	flag.Var(&extra, "origin", "another site that may connect, e.g. https://staging.example.com (repeatable)")
+	showVersion := flag.Bool("version", false, "print the helper's version and exit")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage: tabiya-remote-engine [flags] [--] [/path/to/engine [engine arguments]]\n\nRuns a UCI chess engine for Tabiya's analysis: the one given, or else the one in the helper's folder.\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("tabiya-remote-engine " + Version)
+		return
+	}
 	var eng engine
 	if flag.NArg() > 0 {
 		eng = engine{path: flag.Arg(0), args: flag.Args()[1:]}
@@ -218,8 +229,10 @@ func (s *server) run(ctx context.Context, c *websocket.Conn) string {
 	}
 	defer stop()
 
-	if err := c.Write(ctx, websocket.MessageText, []byte(hello())); err != nil {
-		return "the page left"
+	for _, line := range hello() {
+		if err := c.Write(ctx, websocket.MessageText, []byte(line)); err != nil {
+			return "the page left"
+		}
 	}
 
 	ended := make(chan error, 1)
@@ -265,8 +278,14 @@ func (s *server) run(ctx context.Context, c *websocket.Conn) string {
 	}
 }
 
-func hello() string {
-	return fmt.Sprintf("info string tabiya-remote-engine cores %d", runtime.NumCPU())
+// hello is what the helper tells a page before the engine's own lines: its
+// version, then the computer's cores. Each is an "info string" line, which a
+// UCI front end ignores, so an older page that knows neither line still works.
+func hello() []string {
+	return []string{
+		"info string tabiya-remote-engine version " + Version,
+		fmt.Sprintf("info string tabiya-remote-engine cores %d", runtime.NumCPU()),
+	}
 }
 
 var options = map[string]bool{"Threads": true, "Hash": true, "MultiPV": true}
