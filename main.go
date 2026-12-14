@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -46,6 +47,7 @@ func main() {
 	var extra origins
 	flag.Var(&extra, "origin", "another site that may connect, e.g. https://staging.example.com (repeatable)")
 	showVersion := flag.Bool("version", false, "print the helper's version and exit")
+	jsonMode := flag.Bool("json", false, "for a program that runs the helper (the desktop app): print one JSON line on stdout when ready or on failure, never wait for Enter, and exit when stdin closes")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage: tabiya-remote-engine [flags] [--] [/path/to/engine [engine arguments]]\n\nRuns a UCI chess engine for Tabiya's analysis: the one given, or else the one in the helper's folder.\n\n")
 		flag.PrintDefaults()
@@ -55,10 +57,19 @@ func main() {
 		fmt.Println("tabiya-remote-engine " + Version)
 		return
 	}
+	if *jsonMode {
+		fatal = func(format string, v ...any) {
+			msg := fmt.Sprintf(format, v...)
+			log.Print(msg)
+			report(status{Error: msg, Code: failure})
+			os.Exit(1)
+		}
+		go exitWithParent(os.Stdin)
+	}
 	var eng engine
 	if flag.NArg() > 0 {
 		eng = engine{path: flag.Arg(0), args: flag.Args()[1:]}
-	} else {
+	} else if !*jsonMode {
 		fatal = func(format string, v ...any) {
 			log.Printf(format, v...)
 			fmt.Fprint(os.Stderr, "Press Enter to close.")
@@ -79,8 +90,13 @@ func main() {
 		log.Printf("Found %s beside the helper.", path)
 		eng = engine{path: path}
 	}
+	if eng.path == "" {
+		failure = "no_engine"
+		fatal("Found no engine to run: give its path.")
+	}
 
 	name, err := eng.probe()
+	failure = "engine_failed"
 	if errors.Is(err, errSilent) && runtime.GOOS == "darwin" {
 		fatal("%s didn't start. macOS may have blocked it, as it does a downloaded program it can't check: open System Settings, then Privacy & Security, choose Open Anyway next to %q, then open the helper again.", eng.path, filepath.Base(eng.path))
 	}
@@ -92,13 +108,48 @@ func main() {
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(*port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
+		failure = "port_in_use"
 		fatal("Can't listen on %s (is it running already?): %v", addr, err)
+	}
+	if *jsonMode {
+		report(status{Ready: true, Version: Version, Engine: name, Port: *port, Cores: runtime.NumCPU()})
 	}
 	log.Printf("%s is ready for Tabiya on ws://%s/uci. Choose \"Local engine\" in Tabiya's engine settings; stop with Ctrl-C.", name, addr)
 	log.Fatal(http.Serve(ln, s))
 }
 
 var fatal = log.Fatalf
+
+// failure names, in -json mode, what the next fatal error is about, so the
+// program that runs the helper can act on it without reading the message
+// (port_in_use: another helper may already listen there).
+var failure = "failed"
+
+// status is the one line the helper prints on stdout in -json mode.
+type status struct {
+	Ready   bool   `json:"ready"`
+	Version string `json:"version,omitempty"`
+	Engine  string `json:"engine,omitempty"`
+	Port    int    `json:"port,omitempty"`
+	Cores   int    `json:"cores,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Code    string `json:"code,omitempty"`
+}
+
+var stdout io.Writer = os.Stdout
+
+func report(s status) {
+	b, _ := json.Marshal(s)
+	fmt.Fprintln(stdout, string(b))
+}
+
+// exitWithParent exits once stdin closes: in -json mode the program that
+// started the helper holds its other end, so no helper (and no engine) is
+// left running after that program quits or crashes.
+func exitWithParent(in io.Reader) {
+	_, _ = io.Copy(io.Discard, in)
+	os.Exit(0)
+}
 
 type engine struct {
 	path string
