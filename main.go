@@ -29,7 +29,7 @@ const Port = 9472
 // hello) and prints with -version, so Tabiya can tell an older helper and
 // suggest the new one. Bump it with each release; a release build may also
 // set it with -ldflags "-X main.Version=x.y.z".
-var Version = "0.1.0"
+var Version = "0.2.0"
 
 var defaultOrigins = []string{
 	"https://tabiya.cloud",
@@ -48,6 +48,7 @@ func main() {
 	flag.Var(&extra, "origin", "another site that may connect, e.g. https://staging.example.com (repeatable)")
 	showVersion := flag.Bool("version", false, "print the helper's version and exit")
 	jsonMode := flag.Bool("json", false, "for a program that runs the helper (the desktop app): print one JSON line on stdout when ready or on failure, never wait for Enter, and exit when stdin closes")
+	configPath := flag.String("config", "", "for a program that runs the helper (the desktop app): a JSON file of the engines to serve, each at /uci/<id>, with the options the helper sets on each (see config.go)")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage: tabiya-remote-engine [flags] [--] [/path/to/engine [engine arguments]]\n\nRuns a UCI chess engine for Tabiya's analysis: the one given, or else the one in the helper's folder.\n\n")
 		flag.PrintDefaults()
@@ -65,6 +66,10 @@ func main() {
 			os.Exit(1)
 		}
 		go exitWithParent(os.Stdin)
+	}
+	if *configPath != "" {
+		serveConfig(*configPath, *port, extra, *jsonMode)
+		return
 	}
 	var eng engine
 	if flag.NArg() > 0 {
@@ -105,14 +110,19 @@ func main() {
 	}
 
 	s := &server{engine: eng, origins: append(append([]string{}, defaultOrigins...), extra...), port: *port}
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(*port))
+	listen(s, *jsonMode, status{Ready: true, Version: Version, Engine: name, Port: *port, Cores: runtime.NumCPU()}, name)
+}
+
+// listen serves s on its port, saying so (one JSON line in -json mode, ready).
+func listen(s *server, jsonMode bool, ready status, name string) {
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(s.port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		failure = "port_in_use"
 		fatal("Can't listen on %s (is it running already?): %v", addr, err)
 	}
-	if *jsonMode {
-		report(status{Ready: true, Version: Version, Engine: name, Port: *port, Cores: runtime.NumCPU()})
+	if jsonMode {
+		report(ready)
 	}
 	log.Printf("%s is ready for Tabiya on ws://%s/uci. Choose \"Local engine\" in Tabiya's engine settings; stop with Ctrl-C.", name, addr)
 	log.Fatal(http.Serve(ln, s))
@@ -134,6 +144,14 @@ type status struct {
 	Cores   int    `json:"cores,omitempty"`
 	Error   string `json:"error,omitempty"`
 	Code    string `json:"code,omitempty"`
+	// With -config: each engine, ready (its name) or not (why).
+	Engines []engineStatus `json:"engines,omitempty"`
+}
+
+type engineStatus struct {
+	ID    string `json:"id"`
+	Name  string `json:"name,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 var stdout io.Writer = os.Stdout
@@ -154,6 +172,14 @@ func exitWithParent(in io.Reader) {
 type engine struct {
 	path string
 	args []string
+	// Set by the helper once the engine says uciok, before the page hears it
+	// (-config only: the user's own settings, never the page's).
+	options []option
+}
+
+type option struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 var errSilent = errors.New("it wrote nothing")
@@ -197,13 +223,24 @@ func (e engine) probe() (string, error) {
 }
 
 type server struct {
-	engine  engine
+	// The engine at /uci.
+	engine engine
+	// With -config, every engine, each at /uci/<id>.
+	engines map[string]engine
 	origins []string
 	port    int
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/uci" {
+	eng := s.engine
+	if id, ok := strings.CutPrefix(r.URL.Path, "/uci/"); ok {
+		e, found := s.engines[id]
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		eng = e
+	} else if r.URL.Path != "/uci" || eng.path == "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -223,7 +260,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	c.SetReadLimit(1 << 16)
 	log.Printf("Analysing for %s.", origin)
-	reason := s.run(r.Context(), c)
+	reason := s.run(r.Context(), c, eng)
 	log.Printf("Done for %s: %s.", origin, reason)
 }
 
@@ -241,10 +278,10 @@ func (s *server) allowedOrigin(origin string) bool {
 	return false
 }
 
-func (s *server) run(ctx context.Context, c *websocket.Conn) string {
+func (s *server) run(ctx context.Context, c *websocket.Conn, eng engine) string {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.Command(s.engine.path, s.engine.args...)
+	cmd := exec.Command(eng.path, eng.args...)
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -260,10 +297,18 @@ func (s *server) run(ctx context.Context, c *websocket.Conn) string {
 		c.Close(websocket.StatusInternalError, "could not start the engine")
 		return err.Error()
 	}
+	// The page's lines and the options set after uciok go to the engine from two goroutines.
+	var mu sync.Mutex
+	send := func(line string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		_, err := io.WriteString(in, line+"\n")
+		return err
+	}
 	var once sync.Once
 	stop := func() {
 		once.Do(func() {
-			_, _ = io.WriteString(in, "quit\n")
+			_ = send("quit")
 			_ = in.Close()
 			done := make(chan struct{})
 			go func() {
@@ -290,7 +335,14 @@ func (s *server) run(ctx context.Context, c *websocket.Conn) string {
 	go func() {
 		sc := bufio.NewScanner(out)
 		sc.Buffer(make([]byte, 1<<16), 1<<20)
+		optionsSet := false
 		for sc.Scan() {
+			if !optionsSet && strings.TrimSpace(sc.Text()) == "uciok" {
+				optionsSet = true
+				for _, o := range eng.options {
+					_ = send(o.command())
+				}
+			}
 			if err := c.Write(ctx, websocket.MessageText, sc.Bytes()); err != nil {
 				ended <- nil
 				return
@@ -321,7 +373,7 @@ func (s *server) run(ctx context.Context, c *websocket.Conn) string {
 				log.Printf("Not passed on to the engine: %q", line)
 				continue
 			}
-			if _, err := io.WriteString(in, line+"\n"); err != nil {
+			if err := send(line); err != nil {
 				c.Close(websocket.StatusInternalError, "the engine stopped")
 				return "the engine stopped"
 			}

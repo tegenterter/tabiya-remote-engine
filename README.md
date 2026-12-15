@@ -41,7 +41,8 @@ Without a path, the helper looks in its own folder, and in the folders inside it
 | `-port` | `9472` | The port on `127.0.0.1`. Tabiya expects `9472`. |
 | `-origin` | | Another site that may connect, such as a staging site. Repeat the flag for more than one. |
 | `-version` | | Print the helper's version and exit. |
-| `-json` | | For a program that runs the helper, such as the Tabiya desktop app. Prints one JSON line on stdout when ready (`{"ready":true,"version":…,"engine":…,"port":…,"cores":…}`) or on failure (`{"ready":false,"error":…,"code":…}`, where `code` is `no_engine`, `engine_failed`, `port_in_use` or `failed`), never waits for Enter, and exits when its stdin closes. An engine path is required in this mode. |
+| `-json` | | For a program that runs the helper, such as the Tabiya desktop app. Prints one JSON line on stdout when ready (`{"ready":true,"version":…,"engine":…,"port":…,"cores":…}`) or on failure (`{"ready":false,"error":…,"code":…}`, where `code` is `no_engine`, `engine_failed`, `port_in_use`, `bad_config` or `failed`), never waits for Enter, and exits when its stdin closes. An engine path, or `-config`, is required in this mode. |
+| `-config` | | For a program that runs the helper, such as the Tabiya desktop app: a JSON file of the engines to serve, `{"engines": [{"id": "a1", "path": "/opt/homebrew/bin/stockfish", "args": [], "options": [{"name": "SyzygyPath", "value": "/Users/me/syzygy"}]}]}`. Each engine that answers as a UCI engine is served at `/uci/<id>`, the first of them also at `/uci`; one that doesn't is left out. The helper sets each engine's `options` itself, right after the engine says `uciok`. In `-json` mode the status line lists them: `"engines": [{"id":…,"name":…}, {"id":…,"error":…}]`. |
 
 ## How it works
 
@@ -52,6 +53,7 @@ The helper listens on `127.0.0.1:9472`, so it's reachable from your computer onl
 - **Only Tabiya's pages can connect.** Their `Origin` must be `https://tabiya.cloud`, or Tabiya's development servers (`http://localhost:5173` and `:4173`), or a site given with `-origin`.
 - **Only from your computer.** The `Host` must be the loopback address, so a site that points its own name at `127.0.0.1` (DNS rebinding) is refused.
 - **Only the engine you chose runs.** A page can't choose a program, a path or the engine's arguments.
+- **Options from your own settings only.** With `-config`, the options in the file (written by the desktop app from your Settings > Engines) are set by the helper, never by a page.
 - **Only the commands Tabiya analyses with reach the engine:** `uci`, `isready`, `ucinewgame`, `position`, `go`, `stop` and `ponderhit`. Of the options, only `Threads`, `Hash` and `MultiPV` can be set, and only to numbers. No option that names a file gets through, such as Stockfish's `Debug Log File`, which would let a page write to your disk.
 - **Your positions never leave your computer.** The helper doesn't contact Tabiya's servers or anything else on the internet.
 
